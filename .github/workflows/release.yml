@@ -1,0 +1,49 @@
+name: release
+
+# One repository, a release per program. A tag names the program and its version:
+#   git tag puddle/0.1.0 && git push origin puddle/0.1.0
+# Only that program is built, and its release notes start at its own previous tag.
+on:
+  push:
+    tags: ['puddle/*', 'pond/*', 'levee/*', 'lagoon/*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libssl-dev libyaml-dev libyaml-cpp-dev libmariadb-dev \
+            libhiredis-dev libjsoncpp-dev uuid-dev zlib1g-dev libqrencode-dev
+      - name: Build
+        run: |
+          APP=${GITHUB_REF_NAME%%/*}
+          VERSION=${GITHUB_REF_NAME#*/}
+          case $APP in
+            puddle) bins=puddled ;;
+            pond)   bins="pondd pondctl" ;;
+            levee)  bins="leveed leveectl" ;;
+            lagoon) bins=lagoond ;;
+          esac
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEZP2P_APPS=$APP -DEZP2P_BUILD_TESTS=OFF -DPUDDLE_BUILD_GUI=OFF
+          cmake --build build --parallel 4 --target $bins
+          tar -czf "$APP-$VERSION-linux-amd64.tar.gz" -C build/apps/$APP $bins
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(git tag --list "$APP/*" --sort=-v:refname | grep -vx "$GITHUB_REF_NAME" | head -1 || true)
+          # GitHub has one "Latest" badge per repository: Puddle's, the one people download
+          latest=false; [ "$APP" = puddle ] && latest=true
+          pre=; case "$VERSION" in *-*) pre=--prerelease; latest=false ;; esac
+          gh release create "$GITHUB_REF_NAME" ./*.tar.gz --title "${APP^} $VERSION" --latest=$latest $pre \
+            --generate-notes ${prev:+--notes-start-tag "$prev"}

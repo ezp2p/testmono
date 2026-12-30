@@ -1,0 +1,46 @@
+name: ci
+
+# Builds and tests only the programs a change can affect (scripts/affected.sh).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  affected:
+    runs-on: ubuntu-24.04
+    outputs:
+      apps: ${{ steps.pick.outputs.apps }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: echo "apps=$(scripts/affected.sh "$BASE")" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: affected
+    if: needs.affected.outputs.apps != '[]'
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.affected.outputs.apps) }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libssl-dev libyaml-dev libyaml-cpp-dev libmariadb-dev \
+            libhiredis-dev libjsoncpp-dev uuid-dev zlib1g-dev libqrencode-dev libsecret-1-dev mariadb-server valkey-server
+      - run: scripts/build.sh ${{ matrix.app }}
